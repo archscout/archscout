@@ -5,7 +5,9 @@ import (
 
 	"github.com/saintedlama/archscout"
 	"github.com/saintedlama/archscout/codegraph"
+	"github.com/saintedlama/archscout/common"
 	"github.com/saintedlama/archscout/internaltest"
+	"github.com/saintedlama/archscout/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -111,4 +113,73 @@ func TestBuild_InPackageSubgraph(t *testing.T) {
 	for _, node := range sub.Nodes() {
 		assert.Contains(t, node.PackageID, "example.com/fixturemod/domain")
 	}
+}
+
+func TestBuild_EmbedEdgesPointAtFields(t *testing.T) {
+	graph := buildGraphForFixture(t, "typestructfixture", archscout.WithTypeInfo())
+	require.NotNil(t, graph)
+
+	userID := codegraph.TypeNodeID("example.com/typestructfixture.User")
+	svcID := codegraph.TypeNodeID("example.com/typestructfixture.Service")
+
+	edgeRef := func(t *testing.T, src, dst string, kind codegraph.EdgeKind) (int, int) {
+		t.Helper()
+		for _, e := range graph.OutEdges(src) {
+			if e.Target == dst && e.Kind == kind {
+				return e.Ref.Line, e.Ref.Column
+			}
+		}
+		t.Fatalf("edge %s -[%s]-> %s not found", src, kind, dst)
+		return 0, 0
+	}
+
+	tests := []struct {
+		name      string
+		src, dst  string
+		kind      codegraph.EdgeKind
+		line, col int
+	}{
+		{"struct embed", userID, codegraph.TypeNodeID("example.com/typestructfixture/inner.Base"), codegraph.EdgeKindEmbeds, 10, 2},
+		{"interface embed", svcID, codegraph.TypeNodeID("io.Reader"), codegraph.EdgeKindEmbeds, 26, 2},
+		{"second interface embed", svcID, codegraph.TypeNodeID("example.com/typestructfixture/inner.Pinger"), codegraph.EdgeKindEmbeds, 27, 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			line, col := edgeRef(t, tt.src, tt.dst, tt.kind)
+			assert.Equal(t, tt.line, line, "line")
+			assert.Equal(t, tt.col, col, "column")
+		})
+	}
+
+	// The type's own node still points at its declaration.
+	user, ok := graph.Node(userID)
+	require.True(t, ok)
+	assert.Equal(t, 9, user.Ref.Line)
+}
+
+func TestBuild_ReferencesTypeEdgePointsAtField(t *testing.T) {
+	typeRef := common.Ref{Filename: "session.go", Line: 3, Column: 6}
+	fieldRef := common.Ref{Filename: "session.go", Line: 5, Column: 2}
+
+	graph := codegraph.Build(codegraph.Input{
+		Types: types.NewCollection([]types.Item{{
+			Ref:   typeRef,
+			Name:  "Session",
+			QName: "example.com/app.Session",
+			Fields: []types.FieldInfo{
+				{Ref: fieldRef, Name: "Event", TypeQName: "example.com/app/inner.Event"},
+				// No Ref (e.g. a hand-built item): falls back to the type declaration.
+				{Name: "ID", TypeQName: "example.com/app/inner.SessionID"},
+			},
+		}}),
+	})
+
+	edges := graph.OutEdges(codegraph.TypeNodeID("example.com/app.Session"), codegraph.EdgeKindReferencesType)
+	refs := map[string]common.Ref{}
+	for _, e := range edges {
+		refs[e.Target] = e.Ref
+	}
+	require.Len(t, refs, 2)
+	assert.Equal(t, fieldRef, refs[codegraph.TypeNodeID("example.com/app/inner.Event")], "edge points at the field")
+	assert.Equal(t, typeRef, refs[codegraph.TypeNodeID("example.com/app/inner.SessionID")], "edge falls back to the type")
 }

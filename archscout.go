@@ -75,6 +75,7 @@ const (
 	RefKindVariable     = common.RefKindVariable
 	RefKindFunctionCall = common.RefKindFunctionCall
 	RefKindDependency   = common.RefKindDependency
+	RefKindField        = common.RefKindField
 )
 
 type Package = packages.Item
@@ -675,21 +676,22 @@ func (v *entryVisitor) Visit(n ast.Node) ast.Visitor {
 
 	switch node := n.(type) {
 	case *ast.TypeSpec:
-		fields, fieldEmbeds := extractStructFields(v.pkg.FileSet, node, v.typesInfo)
-		methods, ifaceEmbeds := extractInterfaceMethods(v.pkg.ID, node, v.typesInfo)
-		embeds := fieldEmbeds
+		fields, fieldEmbeds, fieldEmbedRefs := extractStructFields(v.pkg, v.filename, node, v.typesInfo)
+		methods, ifaceEmbeds, ifaceEmbedRefs := extractInterfaceMethods(v.pkg, v.filename, node, v.typesInfo)
+		embeds, embedRefs := fieldEmbeds, fieldEmbedRefs
 		if len(ifaceEmbeds) > 0 {
-			embeds = ifaceEmbeds
+			embeds, embedRefs = ifaceEmbeds, ifaceEmbedRefs
 		}
 		v.workspace.AddType(types.Item{
-			Ref:     newRef(v.pkg, v.filename, node, common.RefKindType, typeMatchText(node.Name.Name, exprKind(node.Type))),
-			Name:    node.Name.Name,
-			QName:   typeQName(v.pkg.ID, node.Name.Name),
-			Kind:    exprKind(node.Type),
-			Fields:  fields,
-			Methods: methods,
-			Embeds:  embeds,
-			Node:    node,
+			Ref:       newRef(v.pkg, v.filename, node, common.RefKindType, typeMatchText(node.Name.Name, exprKind(node.Type))),
+			Name:      node.Name.Name,
+			QName:     typeQName(v.pkg.ID, node.Name.Name),
+			Kind:      exprKind(node.Type),
+			Fields:    fields,
+			Methods:   methods,
+			Embeds:    embeds,
+			EmbedRefs: embedRefs,
+			Node:      node,
 		})
 
 	case *ast.FuncDecl:
@@ -1069,27 +1071,31 @@ func enclosingGenDecl(file *ast.File, target *ast.ValueSpec) (*ast.GenDecl, bool
 }
 
 // extractStructFields walks a TypeSpec for a struct type and returns the
-// declared fields plus the syntactic identifiers of any embedded fields.
+// declared fields plus the syntactic identifiers of any embedded fields and
+// their source positions (parallel to the identifiers).
 //
 // Returns nil slices for non-struct types. Field type names are rendered via
 // go/printer so composite types (maps, slices, function types, etc.) appear
 // in full source-equivalent form rather than being dropped.
-func extractStructFields(fset *token.FileSet, node *ast.TypeSpec, typesInfo *gotypes.Info) ([]types.FieldInfo, []string) {
+func extractStructFields(pkg packages.Item, filename string, node *ast.TypeSpec, typesInfo *gotypes.Info) ([]types.FieldInfo, []string, []common.Ref) {
 	st, ok := node.Type.(*ast.StructType)
 	if !ok || st.Fields == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	var fields []types.FieldInfo
 	var embeds []string
+	var embedRefs []common.Ref
 	for _, f := range st.Fields.List {
-		typeName := typeText(fset, f.Type)
+		typeName := typeText(pkg.FileSet, f.Type)
 		typeQName := resolveTypeQName(typesInfo, f.Type)
 		tag := unquoteTag(f.Tag)
 
 		if len(f.Names) == 0 {
 			// Embedded field — the type itself is the field name.
+			ref := newRef(pkg, filename, f.Type, common.RefKindField, "embedded "+typeName)
 			fields = append(fields, types.FieldInfo{
+				Ref:       ref,
 				TypeName:  typeName,
 				TypeQName: typeQName,
 				Tag:       tag,
@@ -1097,11 +1103,13 @@ func extractStructFields(fset *token.FileSet, node *ast.TypeSpec, typesInfo *got
 			})
 			if name := embedIdentifier(typeQName, typeName); name != "" {
 				embeds = append(embeds, name)
+				embedRefs = append(embedRefs, ref)
 			}
 			continue
 		}
 		for _, ident := range f.Names {
 			fields = append(fields, types.FieldInfo{
+				Ref:       newRef(pkg, filename, ident, common.RefKindField, "field "+ident.Name+" "+typeName),
 				Name:      ident.Name,
 				TypeName:  typeName,
 				TypeQName: typeQName,
@@ -1110,24 +1118,27 @@ func extractStructFields(fset *token.FileSet, node *ast.TypeSpec, typesInfo *got
 			})
 		}
 	}
-	return fields, embeds
+	return fields, embeds, embedRefs
 }
 
 // extractInterfaceMethods walks a TypeSpec for an interface type and returns
 // the methods directly declared on it, plus the syntactic identifiers of any
-// embedded interfaces. Methods contributed by embedded interfaces are not
+// embedded interfaces with their source positions (parallel to the
+// identifiers). Methods contributed by embedded interfaces are not
 // flattened into the methods list — callers should follow Embeds for that.
 //
 // Returns nil slices for non-interface types.
-func extractInterfaceMethods(pkgID string, node *ast.TypeSpec, typesInfo *gotypes.Info) ([]types.MethodInfo, []string) {
+func extractInterfaceMethods(pkg packages.Item, filename string, node *ast.TypeSpec, typesInfo *gotypes.Info) ([]types.MethodInfo, []string, []common.Ref) {
 	it, ok := node.Type.(*ast.InterfaceType)
 	if !ok || it.Methods == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 
+	pkgID := pkg.ID
 	ifaceName := node.Name.Name
 	var methods []types.MethodInfo
 	var embeds []string
+	var embedRefs []common.Ref
 	for _, m := range it.Methods.List {
 		if len(m.Names) == 0 {
 			// Embedded interface — record its identifier.
@@ -1135,6 +1146,7 @@ func extractInterfaceMethods(pkgID string, node *ast.TypeSpec, typesInfo *gotype
 			typeQName := resolveTypeQName(typesInfo, m.Type)
 			if name := embedIdentifier(typeQName, typeName); name != "" {
 				embeds = append(embeds, name)
+				embedRefs = append(embedRefs, newRef(pkg, filename, m.Type, common.RefKindField, "embedded "+typeName))
 			}
 			continue
 		}
@@ -1146,7 +1158,7 @@ func extractInterfaceMethods(pkgID string, node *ast.TypeSpec, typesInfo *gotype
 			methods = append(methods, info)
 		}
 	}
-	return methods, embeds
+	return methods, embeds, embedRefs
 }
 
 // resolveTypeQName looks up the resolved fully-qualified name of an

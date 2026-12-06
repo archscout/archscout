@@ -184,6 +184,13 @@ func TestSaveAndLoadWorkspaceFromDisk_PreservesTypeStructure(t *testing.T) {
 		assert.Equal(t, origTypes[i].Fields, cachedTypes[i].Fields, "Fields mismatch at %d (%s)", i, origTypes[i].Name)
 		assert.Equal(t, origTypes[i].Methods, cachedTypes[i].Methods, "Methods mismatch at %d (%s)", i, origTypes[i].Name)
 		assert.Equal(t, origTypes[i].Embeds, cachedTypes[i].Embeds, "Embeds mismatch at %d (%s)", i, origTypes[i].Name)
+		assert.Equal(t, origTypes[i].EmbedRefs, cachedTypes[i].EmbedRefs, "EmbedRefs mismatch at %d (%s)", i, origTypes[i].Name)
+		if len(origTypes[i].Embeds) > 0 {
+			assert.NotEmpty(t, cachedTypes[i].EmbedRefs, "EmbedRefs should survive the roundtrip (%s)", origTypes[i].Name)
+		}
+		for _, f := range cachedTypes[i].Fields {
+			assert.NotZero(t, f.Ref.Line, "field Ref should survive the roundtrip (%s.%s)", origTypes[i].Name, f.Name)
+		}
 	}
 }
 
