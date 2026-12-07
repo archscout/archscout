@@ -13,6 +13,9 @@ const (
 	RefKindVariable     RefKind = "variable"
 	RefKindFunctionCall RefKind = "functioncall"
 	RefKindDependency   RefKind = "dependency"
+	// RefKindField points at a struct field or an embedded type inside a
+	// struct or interface declaration.
+	RefKindField RefKind = "field"
 )
 
 // Ref identifies a source location for a matched entry.

@@ -421,7 +421,7 @@ archscout.Rule("ui/common must not depend on other internal packages").
 | --------------- | -------------- | ----------------------------------------------------------------------------------- |
 | `Packages`      | `Package`      | `ID`, `Name`, `Files`, `Dependencies()`                                             |
 | `Files`         | `File`         | `Filename`, `Dependencies()`                                                        |
-| `Types`         | `Type`         | `Name`, `QName`, `Kind`, `Fields`, `Methods`, `Embeds`                              |
+| `Types`         | `Type`         | `Name`, `QName`, `Kind`, `Fields`, `Methods`, `Embeds`, `EmbedRefs`                 |
 | `Functions`     | `Function`     | `Name`, `QName`, `Receiver`                                                         |
 | `Variables`     | `Variable`     | `Name`, `Kind`                                                                      |
 | `FunctionCalls` | `FunctionCall` | `Callee`, `CalleePackage`, `CalleeQName`, `CalleeIsMethod`, `CallerName`, `CallerReceiver`, `CallerQName` |
@@ -625,6 +625,16 @@ without the surrounding backticks. With `WithTypeInfo()`, `TypeQName`
 resolves cross-package field types; without it, only the syntactic
 `TypeName` is populated.
 
+Each `FieldInfo` has a `Ref` (kind `field`) pointing at the field name, or
+at the type for embedded fields. Columns are 1-based byte offsets, so a
+tab-indented field is at column 2:
+
+```go
+for _, f := range user.Fields {
+	fmt.Printf("%s:%d:%d %s\n", f.Ref.Filename, f.Ref.Line, f.Ref.Column, f.Name)
+}
+```
+
 `Methods` lists only the methods declared *directly* on an interface.
 Methods contributed by embedded interfaces are not flattened in — follow
 `Embeds` for those.
@@ -633,6 +643,18 @@ Methods contributed by embedded interfaces are not flattened in — follow
 `WithTypeInfo()` is enabled, syntactic source text otherwise. It exists for
 both struct embeds and embedded interfaces, so the question "what does this
 type compose with?" is one slice access regardless of kind.
+`EmbedRefs` is parallel to `Embeds` (`EmbedRefs[i]` locates `Embeds[i]`).
+
+In the code graph, `embeds` and `references_type` edges carry the position of
+the embedding or referencing field, not the type declaration. The type's own
+declaration stays available through the edge's source node:
+
+```go
+type OrderRepository struct { // type node ref: line 10, column 6
+	Base                      // embeds edge ref: line 11, column 2
+	store map[int]domain.Order
+}
+```
 
 Concrete-type methods (those declared via `func (T) ...`) live in the
 `Functions` collection with a non-empty `Receiver`; they are intentionally

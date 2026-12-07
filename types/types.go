@@ -26,19 +26,25 @@ import (
 // with archscout.WithTypeInfo() the entries are fully-qualified
 // (e.g. "io.Reader"); otherwise they are syntactic ("Reader" or
 // "io.Reader" depending on how the source wrote the embed).
+//
+// EmbedRefs holds the source position of each embed, parallel to Embeds
+// (EmbedRefs[i] locates Embeds[i]).
 type Item struct {
-	Ref     common.Ref
-	Name    string
-	QName   string
-	Kind    string
-	Fields  []FieldInfo
-	Methods []MethodInfo
-	Embeds  []string
-	Node    *ast.TypeSpec
+	Ref       common.Ref
+	Name      string
+	QName     string
+	Kind      string
+	Fields    []FieldInfo
+	Methods   []MethodInfo
+	Embeds    []string
+	EmbedRefs []common.Ref
+	Node      *ast.TypeSpec
 }
 
-// FieldInfo describes a single struct field.
+// FieldInfo describes a single struct field. Ref points at the field name,
+// or at the type for embedded fields.
 type FieldInfo struct {
+	Ref       common.Ref
 	Name      string
 	TypeName  string
 	TypeQName string

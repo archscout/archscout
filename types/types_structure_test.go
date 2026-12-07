@@ -131,3 +131,66 @@ func TestTypeStructure_WithoutTypeInfoLeavesQNamesEmpty(t *testing.T) {
 			"interface method QName is composed from package ID even without type info")
 	}
 }
+
+func TestTypeFields_FieldRefsPointAtFields(t *testing.T) {
+	ws := internaltest.LoadFixtureWorkspace(t, "typestructfixture", archscout.WithTypeInfo())
+	user := findType(t, ws, "User")
+
+	byName := map[string]types.FieldInfo{}
+	for _, f := range user.Fields {
+		byName[f.Name] = f
+	}
+
+	tests := []struct {
+		field     string
+		line, col int
+		match     string
+	}{
+		{field: "", line: 10, col: 2, match: "embedded inner.Base"}, // embedded: points at the type
+		{field: "Name", line: 12, col: 2, match: "field Name string"},
+		{field: "Age", line: 14, col: 2, match: "field Age int"},
+		{field: "Year", line: 14, col: 7, match: "field Year int"}, // second name on the same line
+	}
+	for _, tt := range tests {
+		ref := byName[tt.field].Ref
+		assert.Equal(t, tt.line, ref.Line, "line of field %q", tt.field)
+		assert.Equal(t, tt.col, ref.Column, "column of field %q", tt.field)
+		assert.Equal(t, archscout.RefKindField, ref.Kind, "kind of field %q", tt.field)
+		assert.Equal(t, tt.match, ref.Match, "match of field %q", tt.field)
+		assert.Contains(t, ref.Filename, "typestructfixture/types.go")
+	}
+}
+
+func TestTypeFields_EmbedRefsParallelToEmbeds(t *testing.T) {
+	ws := internaltest.LoadFixtureWorkspace(t, "typestructfixture", archscout.WithTypeInfo())
+
+	user := findType(t, ws, "User")
+	require.Len(t, user.EmbedRefs, len(user.Embeds))
+	assert.Equal(t, 10, user.EmbedRefs[0].Line)
+	assert.Equal(t, 2, user.EmbedRefs[0].Column)
+
+	svc := findType(t, ws, "Service")
+	require.Equal(t, []string{"io.Reader", "example.com/typestructfixture/inner.Pinger"}, svc.Embeds)
+	require.Len(t, svc.EmbedRefs, 2)
+	assert.Equal(t, 26, svc.EmbedRefs[0].Line, "io.Reader")
+	assert.Equal(t, 27, svc.EmbedRefs[1].Line, "inner.Pinger")
+	for _, ref := range svc.EmbedRefs {
+		assert.Equal(t, 2, ref.Column)
+		assert.Equal(t, archscout.RefKindField, ref.Kind)
+	}
+}
+
+func TestTypeFields_EmbedRefsWithoutTypeInfo(t *testing.T) {
+	ws := internaltest.LoadFixtureWorkspace(t, "typestructfixture")
+
+	for _, name := range []string{"User", "Service"} {
+		ti := findType(t, ws, name)
+		require.NotEmpty(t, ti.Embeds, name)
+		require.Len(t, ti.EmbedRefs, len(ti.Embeds), "%s: EmbedRefs must stay parallel to syntactic Embeds", name)
+		for i, ref := range ti.EmbedRefs {
+			assert.Equal(t, archscout.RefKindField, ref.Kind, "%s embed %d", name, i)
+			assert.Equal(t, 2, ref.Column, "%s embed %d", name, i)
+			assert.Greater(t, ref.Line, ti.Ref.Line, "%s embed %d should be below the declaration", name, i)
+		}
+	}
+}

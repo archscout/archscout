@@ -27,7 +27,7 @@ import (
 
 // cacheVersion must be incremented whenever the snapshot layout changes to
 // prevent stale cache files from being decoded.
-const cacheVersion = 2
+const cacheVersion = 3
 
 // workspaceSnap is the gob-serializable snapshot of a Workspace.
 //
@@ -63,16 +63,18 @@ type fileSnap struct {
 }
 
 type typeSnap struct {
-	Ref     common.Ref
-	Name    string
-	QName   string
-	Kind    string
-	Fields  []fieldSnap
-	Methods []methodSnap
-	Embeds  []string
+	Ref       common.Ref
+	Name      string
+	QName     string
+	Kind      string
+	Fields    []fieldSnap
+	Methods   []methodSnap
+	Embeds    []string
+	EmbedRefs []common.Ref
 }
 
 type fieldSnap struct {
+	Ref       common.Ref
 	Name      string
 	TypeName  string
 	TypeQName string
@@ -299,9 +301,10 @@ func buildSnap(ws *Workspace) workspaceSnap {
 	}
 
 	for _, t := range ws.Types.All() {
-		ts := typeSnap{Ref: t.Ref, Name: t.Name, QName: t.QName, Kind: t.Kind, Embeds: append([]string(nil), t.Embeds...)}
+		ts := typeSnap{Ref: t.Ref, Name: t.Name, QName: t.QName, Kind: t.Kind, Embeds: append([]string(nil), t.Embeds...), EmbedRefs: append([]common.Ref(nil), t.EmbedRefs...)}
 		for _, f := range t.Fields {
 			ts.Fields = append(ts.Fields, fieldSnap{
+				Ref:       f.Ref,
 				Name:      f.Name,
 				TypeName:  f.TypeName,
 				TypeQName: f.TypeQName,
@@ -378,14 +381,16 @@ func snapToWorkspace(snap workspaceSnap) *Workspace {
 
 	for _, ts := range snap.Types {
 		item := types.Item{
-			Ref:    ts.Ref,
-			Name:   ts.Name,
-			QName:  ts.QName,
-			Kind:   ts.Kind,
-			Embeds: append([]string(nil), ts.Embeds...),
+			Ref:       ts.Ref,
+			Name:      ts.Name,
+			QName:     ts.QName,
+			Kind:      ts.Kind,
+			Embeds:    append([]string(nil), ts.Embeds...),
+			EmbedRefs: append([]common.Ref(nil), ts.EmbedRefs...),
 		}
 		for _, f := range ts.Fields {
 			item.Fields = append(item.Fields, types.FieldInfo{
+				Ref:       f.Ref,
 				Name:      f.Name,
 				TypeName:  f.TypeName,
 				TypeQName: f.TypeQName,

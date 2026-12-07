@@ -144,8 +144,9 @@ func Build(in Input) *Graph {
 			addEdge(fileID, typeID, EdgeKindContains, t.Ref)
 		}
 
-		// Embedded types
-		for _, embed := range t.Embeds {
+		// Embedded types. The edge points at the embedding line, not the
+		// type declaration (which is already the source node's ref).
+		for i, embed := range t.Embeds {
 			if embed == "" {
 				continue
 			}
@@ -160,7 +161,11 @@ func Build(in Input) *Graph {
 					WithinWorkspace: false,
 				})
 			}
-			addEdge(typeID, targetTypeID, EdgeKindEmbeds, t.Ref)
+			ref := t.Ref
+			if i < len(t.EmbedRefs) && t.EmbedRefs[i].Filename != "" {
+				ref = t.EmbedRefs[i]
+			}
+			addEdge(typeID, targetTypeID, EdgeKindEmbeds, ref)
 		}
 
 		// Field type references
@@ -179,7 +184,11 @@ func Build(in Input) *Graph {
 					WithinWorkspace: false,
 				})
 			}
-			addEdge(typeID, targetTypeID, EdgeKindReferencesType, t.Ref)
+			ref := t.Ref
+			if f.Ref.Filename != "" {
+				ref = f.Ref
+			}
+			addEdge(typeID, targetTypeID, EdgeKindReferencesType, ref)
 		}
 
 		// Interface satisfaction
