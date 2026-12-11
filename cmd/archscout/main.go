@@ -75,7 +75,7 @@ func runGraph(args []string, stdout, stderr io.Writer) error {
 	sqlitePath := fs.String("sqlite", "", "Path to export SQLite database with FTS5 and vector schema")
 	format := fs.String("format", "", "Output diagram/data format: mermaid, dot, json")
 	outFile := fs.String("out", "", "Write output to file instead of stdout")
-	typeInfo := fs.Bool("type-info", true, "Load full Go type info for callee and interface resolution")
+	typeInfo := fs.Bool("type-info", true, "Load full Go type info for calls, implements and field type references")
 	nodeKindsStr := fs.String("node-kinds", "", "Comma-separated node kinds to include (module,package,file,type,function)")
 	edgeKindsStr := fs.String("edge-kinds", "", "Comma-separated edge kinds to include (contains,imports,calls,implements,embeds,referencestype,dependson)")
 	title := fs.String("title", "", "Diagram title (mermaid/dot)")

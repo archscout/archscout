@@ -102,7 +102,7 @@ go tool archscout graph [options] [path]
 | `-sqlite <file>` | `""` | Export a SQLite database with FTS5 search and vector tables for AI agents |
 | `-format <fmt>` | `mermaid` | Output diagram/data format: `mermaid`, `dot`, `json` |
 | `-out <file>` | `stdout` | Write output to a file instead of stdout |
-| `-type-info` | `true` | Load Go type information for callee and interface resolution |
+| `-type-info` | `true` | Load Go type information for calls, implements and field type references. Without it, `calls`, `implements` and `references_type` edges are omitted |
 | `-node-kinds <list>` | all | Comma-separated node kinds: `module,package,file,type,function` |
 | `-edge-kinds <list>` | all | Comma-separated edge kinds: `contains,imports,calls,implements,embeds,referencestype,dependson` |
 | `-direction <dir>` | `LR` | Mermaid layout direction (`LR`, `TD`, `TB`, `RL`, `BT`) |
