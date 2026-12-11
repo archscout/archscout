@@ -125,7 +125,7 @@ func TestExport_ReplacesExistingDatabase(t *testing.T) {
 
 	var stale int
 	require.NoError(t, store.DB().QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM nodes WHERE package_id LIKE 'example.com/fixturemod%'`).Scan(&stale))
+		`SELECT COUNT(*) FROM nodes WHERE package LIKE 'example.com/fixturemod%'`).Scan(&stale))
 	assert.Zero(t, stale, "nodes from the previous export must be removed")
 
 	var staleFTS int
