@@ -122,8 +122,8 @@ func TestTypeStructure_WithoutTypeInfoLeavesQNamesEmpty(t *testing.T) {
 	sessions := user.Fields[6]
 	assert.Equal(t, "map[inner.SessionID]*inner.Base", sessions.TypeName)
 
-	// Embeds falls back to syntactic source text in the absence of type info.
-	assert.Equal(t, []string{"inner.Base"}, user.Embeds)
+	// Embeds are qualified from the file's imports even without type info.
+	assert.Equal(t, []string{"example.com/typestructfixture/inner.Base"}, user.Embeds)
 
 	svc := findType(t, ws, "Service")
 	for _, m := range svc.Methods {

@@ -9,11 +9,13 @@ import (
 	"go/token"
 	gotypes "go/types"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/saintedlama/archscout/codegraph"
 	"github.com/saintedlama/archscout/common"
@@ -675,8 +677,8 @@ func (v *entryVisitor) Visit(n ast.Node) ast.Visitor {
 
 	switch node := n.(type) {
 	case *ast.TypeSpec:
-		fields, fieldEmbeds := extractStructFields(v.pkg.FileSet, node, v.typesInfo)
-		methods, ifaceEmbeds := extractInterfaceMethods(v.pkg.ID, node, v.typesInfo)
+		fields, fieldEmbeds := extractStructFields(v.pkg.FileSet, v.pkg.ID, v.file, node, v.typesInfo)
+		methods, ifaceEmbeds := extractInterfaceMethods(v.pkg.ID, v.file, node, v.typesInfo)
 		embeds := fieldEmbeds
 		if len(ifaceEmbeds) > 0 {
 			embeds = ifaceEmbeds
@@ -1069,12 +1071,12 @@ func enclosingGenDecl(file *ast.File, target *ast.ValueSpec) (*ast.GenDecl, bool
 }
 
 // extractStructFields walks a TypeSpec for a struct type and returns the
-// declared fields plus the syntactic identifiers of any embedded fields.
+// declared fields plus the qualified names of any embedded fields.
 //
 // Returns nil slices for non-struct types. Field type names are rendered via
 // go/printer so composite types (maps, slices, function types, etc.) appear
 // in full source-equivalent form rather than being dropped.
-func extractStructFields(fset *token.FileSet, node *ast.TypeSpec, typesInfo *gotypes.Info) ([]types.FieldInfo, []string) {
+func extractStructFields(fset *token.FileSet, pkgID string, file *ast.File, node *ast.TypeSpec, typesInfo *gotypes.Info) ([]types.FieldInfo, []string) {
 	st, ok := node.Type.(*ast.StructType)
 	if !ok || st.Fields == nil {
 		return nil, nil
@@ -1095,7 +1097,7 @@ func extractStructFields(fset *token.FileSet, node *ast.TypeSpec, typesInfo *got
 				Tag:       tag,
 				Embedded:  true,
 			})
-			if name := embedIdentifier(typeQName, typeName); name != "" {
+			if name := embedQName(typesInfo, pkgID, file, f.Type); name != "" {
 				embeds = append(embeds, name)
 			}
 			continue
@@ -1114,12 +1116,12 @@ func extractStructFields(fset *token.FileSet, node *ast.TypeSpec, typesInfo *got
 }
 
 // extractInterfaceMethods walks a TypeSpec for an interface type and returns
-// the methods directly declared on it, plus the syntactic identifiers of any
+// the methods directly declared on it, plus the qualified names of any
 // embedded interfaces. Methods contributed by embedded interfaces are not
 // flattened into the methods list — callers should follow Embeds for that.
 //
 // Returns nil slices for non-interface types.
-func extractInterfaceMethods(pkgID string, node *ast.TypeSpec, typesInfo *gotypes.Info) ([]types.MethodInfo, []string) {
+func extractInterfaceMethods(pkgID string, file *ast.File, node *ast.TypeSpec, typesInfo *gotypes.Info) ([]types.MethodInfo, []string) {
 	it, ok := node.Type.(*ast.InterfaceType)
 	if !ok || it.Methods == nil {
 		return nil, nil
@@ -1130,10 +1132,7 @@ func extractInterfaceMethods(pkgID string, node *ast.TypeSpec, typesInfo *gotype
 	var embeds []string
 	for _, m := range it.Methods.List {
 		if len(m.Names) == 0 {
-			// Embedded interface — record its identifier.
-			typeName := exprText(m.Type)
-			typeQName := resolveTypeQName(typesInfo, m.Type)
-			if name := embedIdentifier(typeQName, typeName); name != "" {
+			if name := embedQName(typesInfo, pkgID, file, m.Type); name != "" {
 				embeds = append(embeds, name)
 			}
 			continue
@@ -1178,15 +1177,72 @@ func namedTypeQName(t gotypes.Type) string {
 	return ""
 }
 
-// embedIdentifier prefers the fully-qualified type name when available,
-// falling back to the syntactic source text. Returns an empty string when
-// neither is informative (e.g. an embedded type literal, which is not legal
-// Go anyway).
-func embedIdentifier(qname, syntactic string) string {
-	if qname != "" {
+func embedQName(typesInfo *gotypes.Info, pkgID string, file *ast.File, expr ast.Expr) string {
+	if qname := resolveTypeQName(typesInfo, expr); qname != "" {
 		return qname
 	}
-	return syntactic
+	return syntacticTypeQName(pkgID, file, expr)
+}
+
+func syntacticTypeQName(pkgID string, file *ast.File, expr ast.Expr) string {
+	switch e := expr.(type) {
+	case *ast.StarExpr:
+		return syntacticTypeQName(pkgID, file, e.X)
+	case *ast.IndexExpr:
+		return syntacticTypeQName(pkgID, file, e.X)
+	case *ast.IndexListExpr:
+		return syntacticTypeQName(pkgID, file, e.X)
+	case *ast.Ident:
+		if gotypes.Universe.Lookup(e.Name) != nil {
+			return e.Name
+		}
+		return typeQName(pkgID, e.Name)
+	case *ast.SelectorExpr:
+		pkg, ok := e.X.(*ast.Ident)
+		if !ok {
+			return ""
+		}
+		if importPath := lookupImportPath(file, pkg.Name); importPath != "" {
+			return typeQName(importPath, e.Sel.Name)
+		}
+		return pkg.Name + "." + e.Sel.Name
+	}
+	return ""
+}
+
+func lookupImportPath(file *ast.File, name string) string {
+	for _, spec := range file.Imports {
+		importPath, err := strconv.Unquote(spec.Path.Value)
+		if err != nil {
+			continue
+		}
+		local := assumedPackageName(importPath)
+		if spec.Name != nil {
+			local = spec.Name.Name
+		}
+		if local == name {
+			return importPath
+		}
+	}
+	return ""
+}
+
+// assumedPackageName mirrors goimports: "example.com/go-chi/v5" -> "chi",
+// "gopkg.in/yaml.v3" -> "yaml".
+func assumedPackageName(importPath string) string {
+	base := path.Base(importPath)
+	if strings.HasPrefix(base, "v") {
+		if _, err := strconv.Atoi(base[1:]); err == nil && path.Dir(importPath) != "." {
+			base = path.Base(path.Dir(importPath))
+		}
+	}
+	base = strings.TrimPrefix(base, "go-")
+	if i := strings.IndexFunc(base, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_'
+	}); i >= 0 {
+		base = base[:i]
+	}
+	return base
 }
 
 func unquoteTag(lit *ast.BasicLit) string {

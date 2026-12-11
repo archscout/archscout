@@ -102,7 +102,7 @@ go tool archscout graph [options] [path]
 | `-sqlite <file>` | `""` | Export a SQLite database with FTS5 search and vector tables for AI agents |
 | `-format <fmt>` | `mermaid` | Output diagram/data format: `mermaid`, `dot`, `json` |
 | `-out <file>` | `stdout` | Write output to a file instead of stdout |
-| `-type-info` | `true` | Load Go type information for callee and interface resolution |
+| `-type-info` | `true` | Load Go type information for calls, implements and field type references. Without it, `calls`, `implements` and `references_type` edges are omitted |
 | `-node-kinds <list>` | all | Comma-separated node kinds: `module,package,file,type,function` |
 | `-edge-kinds <list>` | all | Comma-separated edge kinds: `contains,imports,calls,implements,embeds,referencestype,dependson` |
 | `-direction <dir>` | `LR` | Mermaid layout direction (`LR`, `TD`, `TB`, `RL`, `BT`) |
@@ -629,8 +629,9 @@ resolves cross-package field types; without it, only the syntactic
 Methods contributed by embedded interfaces are not flattened in — follow
 `Embeds` for those.
 
-`Embeds` is a flat list of embedded type identifiers — fully qualified when
-`WithTypeInfo()` is enabled, syntactic source text otherwise. It exists for
+`Embeds` is a flat list of fully-qualified embedded type names that match
+`QName`. Without `WithTypeInfo()` they are resolved from the package and the
+file's imports. It exists for
 both struct embeds and embedded interfaces, so the question "what does this
 type compose with?" is one slice access regardless of kind.
 

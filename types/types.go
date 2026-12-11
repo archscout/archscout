@@ -22,10 +22,9 @@ import (
 // follow Embeds to discover them.
 //
 // Embeds lists the type identifiers of embedded fields (for structs) or
-// embedded interfaces (for interfaces). When the workspace was loaded
-// with archscout.WithTypeInfo() the entries are fully-qualified
-// (e.g. "io.Reader"); otherwise they are syntactic ("Reader" or
-// "io.Reader" depending on how the source wrote the embed).
+// embedded interfaces (for interfaces) as "<importpath>.<Name>", matching
+// QName. Without archscout.WithTypeInfo() they are resolved from the
+// package ID and the file's imports.
 type Item struct {
 	Ref     common.Ref
 	Name    string
