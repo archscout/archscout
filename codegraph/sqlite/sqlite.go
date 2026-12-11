@@ -118,7 +118,7 @@ func initSchema(db *sql.DB, vectorDim int) error {
 		kind TEXT NOT NULL,
 		name TEXT NOT NULL,
 		qname TEXT,
-		package_id TEXT,
+		package TEXT,
 		parent_id TEXT,
 		within_workspace INTEGER NOT NULL,
 		filename TEXT,
@@ -139,13 +139,13 @@ func initSchema(db *sql.DB, vectorDim int) error {
 	CREATE INDEX IF NOT EXISTS idx_edges_source ON edges(source_id, kind);
 	CREATE INDEX IF NOT EXISTS idx_edges_target ON edges(target_id, kind);
 	CREATE INDEX IF NOT EXISTS idx_nodes_kind ON nodes(kind);
-	CREATE INDEX IF NOT EXISTS idx_nodes_package ON nodes(package_id);
+	CREATE INDEX IF NOT EXISTS idx_nodes_package ON nodes(package);
 	CREATE INDEX IF NOT EXISTS idx_nodes_qname ON nodes(qname);
 
 	CREATE VIRTUAL TABLE IF NOT EXISTS nodes_fts USING fts5(
 		name,
 		qname,
-		package_id,
+		package,
 		content='nodes',
 		content_rowid='rowid'
 	);
@@ -171,7 +171,7 @@ func insertGraph(ctx context.Context, db *sql.DB, g *codegraph.Graph, cfg Option
 	defer tx.Rollback()
 
 	nodeStmt, err := tx.PrepareContext(ctx, `
-		INSERT OR REPLACE INTO nodes(id, kind, name, qname, package_id, parent_id, within_workspace, filename, line, col)
+		INSERT OR REPLACE INTO nodes(id, kind, name, qname, package, parent_id, within_workspace, filename, line, col)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`)
 	if err != nil {
@@ -180,7 +180,7 @@ func insertGraph(ctx context.Context, db *sql.DB, g *codegraph.Graph, cfg Option
 	defer nodeStmt.Close()
 
 	ftsStmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO nodes_fts(rowid, name, qname, package_id)
+		INSERT INTO nodes_fts(rowid, name, qname, package)
 		VALUES (?, ?, ?, ?)
 	`)
 	if err != nil {
@@ -392,7 +392,7 @@ type VectorMatch struct {
 func (s *Store) SearchVector(ctx context.Context, vector []float32, limit int) ([]VectorMatch, error) {
 	queryBlob := SerializeVector(vector)
 	query := `
-		SELECT n.id, n.kind, n.name, n.qname, n.package_id, n.parent_id, n.within_workspace,
+		SELECT n.id, n.kind, n.name, n.qname, n.package, n.parent_id, n.within_workspace,
 		       n.filename, n.line, n.col, vec_distance_cosine(e.embedding, ?) AS distance
 		FROM node_embeddings e
 		JOIN nodes n ON n.id = e.node_id
@@ -443,7 +443,7 @@ func (s *Store) SearchFTS(ctx context.Context, query string, limit int) ([]codeg
 		return nil, nil
 	}
 	sqlQuery := `
-		SELECT n.id, n.kind, n.name, n.qname, n.package_id, n.parent_id, n.within_workspace,
+		SELECT n.id, n.kind, n.name, n.qname, n.package, n.parent_id, n.within_workspace,
 		       n.filename, n.line, n.col
 		FROM nodes_fts f
 		JOIN nodes n ON n.rowid = f.rowid
@@ -509,16 +509,16 @@ func ftsMatchExpr(query string) string {
 // package node for a package path, and finally bare names. Returns nil if not found.
 func (s *Store) GetNode(ctx context.Context, id string) (*codegraph.Node, error) {
 	query := `
-		SELECT id, kind, name, qname, package_id, parent_id, within_workspace,
+		SELECT id, kind, name, qname, package, parent_id, within_workspace,
 		       filename, line, col
 		FROM nodes
-		WHERE id = ?1 OR qname = ?1 OR package_id = ?1 OR name = ?1
+		WHERE id = ?1 OR qname = ?1 OR package = ?1 OR name = ?1
 		   OR id IN ('module:' || ?1, 'package:' || ?1, 'file:' || ?1, 'type:' || ?1, 'function:' || ?1)
 		ORDER BY CASE
 			WHEN id = ?1 THEN 0
 			WHEN id IN ('module:' || ?1, 'package:' || ?1, 'file:' || ?1, 'type:' || ?1, 'function:' || ?1) THEN 1
 			WHEN qname = ?1 THEN 2
-			WHEN kind = 'package' AND package_id = ?1 THEN 3
+			WHEN kind = 'package' AND package = ?1 THEN 3
 			WHEN name = ?1 THEN 4
 			ELSE 5
 		END, id
