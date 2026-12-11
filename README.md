@@ -629,8 +629,9 @@ resolves cross-package field types; without it, only the syntactic
 Methods contributed by embedded interfaces are not flattened in — follow
 `Embeds` for those.
 
-`Embeds` is a flat list of embedded type identifiers — fully qualified when
-`WithTypeInfo()` is enabled, syntactic source text otherwise. It exists for
+`Embeds` is a flat list of fully-qualified embedded type names that match
+`QName`. Without `WithTypeInfo()` they are resolved from the package and the
+file's imports. It exists for
 both struct embeds and embedded interfaces, so the question "what does this
 type compose with?" is one slice access regardless of kind.
 
