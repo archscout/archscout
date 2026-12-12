@@ -152,6 +152,7 @@ func BuildCodeGraph(ws *Workspace) *CodeGraph {
 	if ws == nil {
 		return codegraph.Build(codegraph.Input{})
 	}
+	goModPath, goMod := workspaceGoMod(ws)
 	return codegraph.Build(codegraph.Input{
 		ModuleRoot:    ws.ModuleRoot(),
 		Packages:      ws.Packages,
@@ -161,37 +162,65 @@ func BuildCodeGraph(ws *Workspace) *CodeGraph {
 		FunctionCalls: ws.FunctionCalls,
 		Dependencies:  ws.Dependencies,
 		Implements:    BuildImplementsGraph(ws),
-		Modules:       workspaceModules(ws),
+		Modules:       knownModules(goMod),
+		Requires:      directRequires(goModPath, goMod),
 	})
 }
 
-// workspaceModules returns the module path and required modules from the go.mod
-// that contains the workspace's files, or nil if none can be found.
-func workspaceModules(ws *Workspace) []string {
+// workspaceGoMod returns the path and parsed contents of the go.mod that
+// contains the workspace's files, or a nil file if none can be found.
+func workspaceGoMod(ws *Workspace) (string, *modfile.File) {
 	fileItems := ws.Files.All()
 	if len(fileItems) == 0 {
-		return nil
+		return "", nil
 	}
 	for dir := filepath.Dir(fileItems[0].Filename); ; dir = filepath.Dir(dir) {
-		data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
-		if err == nil {
-			f, err := modfile.ParseLax("go.mod", data, nil)
+		path := filepath.Join(dir, "go.mod")
+		if data, err := os.ReadFile(path); err == nil {
+			f, err := modfile.ParseLax(path, data, nil)
 			if err != nil {
-				return nil
+				return "", nil
 			}
-			var mods []string
-			if f.Module != nil {
-				mods = append(mods, f.Module.Mod.Path)
-			}
-			for _, r := range f.Require {
-				mods = append(mods, r.Mod.Path)
-			}
-			return mods
+			return path, f
 		}
 		if parent := filepath.Dir(dir); parent == dir {
-			return nil
+			return "", nil
 		}
 	}
+}
+
+// knownModules returns the module path followed by every required module path.
+func knownModules(f *modfile.File) []string {
+	if f == nil {
+		return nil
+	}
+	var mods []string
+	if f.Module != nil {
+		mods = append(mods, f.Module.Mod.Path)
+	}
+	for _, r := range f.Require {
+		mods = append(mods, r.Mod.Path)
+	}
+	return mods
+}
+
+// directRequires returns the requirements not marked // indirect.
+func directRequires(goModPath string, f *modfile.File) []codegraph.Require {
+	if f == nil {
+		return nil
+	}
+	var reqs []codegraph.Require
+	for _, r := range f.Require {
+		if r.Indirect {
+			continue
+		}
+		ref := common.Ref{Filename: goModPath, Kind: common.RefKindDependency, Match: r.Mod.Path}
+		if r.Syntax != nil {
+			ref.Line, ref.Column = r.Syntax.Start.Line, r.Syntax.Start.LineRune
+		}
+		reqs = append(reqs, codegraph.Require{Path: r.Mod.Path, Ref: ref})
+	}
+	return reqs
 }
 
 // CodeGraph returns the unified CodeGraph for this workspace.

@@ -85,6 +85,20 @@ func TestWorkspace_CodeGraph(t *testing.T) {
 	assert.NotEmpty(t, graph.Edges(archscout.CodeEdgeKindContains))
 }
 
+func TestWorkspace_CodeGraph_DependsOnDirectRequires(t *testing.T) {
+	ws := internaltest.LoadFixtureWorkspace(t, "requiresfixture")
+	graph := ws.CodeGraph()
+
+	edges := graph.Edges(archscout.CodeEdgeKindDependsOn)
+	require.Len(t, edges, 1, "only the direct requirement should produce an edge, not the // indirect one")
+
+	edge := edges[0]
+	assert.Equal(t, archscout.ModuleNodeID("example.com/requiresfixture"), edge.Source)
+	assert.Equal(t, archscout.ModuleNodeID("example.com/money"), edge.Target)
+	assert.Equal(t, "go.mod", filepath.Base(edge.Ref.Filename))
+	assert.Equal(t, 5, edge.Ref.Line)
+}
+
 func TestWorkspace_ExportSQLite(t *testing.T) {
 	ctx := context.Background()
 	ws := internaltest.LoadFixtureWorkspace(t, "fixturemod")
