@@ -5,6 +5,7 @@ import (
 
 	"github.com/saintedlama/archscout"
 	"github.com/saintedlama/archscout/codegraph"
+	"github.com/saintedlama/archscout/common"
 	"github.com/saintedlama/archscout/internaltest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -99,6 +100,40 @@ func TestBuild_TransitiveReachability(t *testing.T) {
 
 	// main -> application -> domain
 	assert.True(t, graph.TransitivelyReaches(mainPkgID, domainPkgID, codegraph.EdgeKindImports))
+}
+
+func TestBuild_DependsOnEdges(t *testing.T) {
+	ref := common.Ref{Filename: "/m/go.mod", Line: 5}
+	graph := codegraph.Build(codegraph.Input{
+		ModuleRoot: "example.com/m",
+		Requires: []codegraph.Require{
+			{Path: "example.com/a", Ref: ref},
+			{Path: "example.com/b"},
+		},
+	})
+
+	modID := codegraph.ModuleNodeID("example.com/m")
+	aID := codegraph.ModuleNodeID("example.com/a")
+
+	aNode, ok := graph.Node(aID)
+	require.True(t, ok, "required module node should exist")
+	assert.Equal(t, codegraph.NodeKindModule, aNode.Kind)
+	assert.False(t, aNode.WithinWorkspace)
+
+	edges := graph.OutEdges(modID, codegraph.EdgeKindDependsOn)
+	require.Len(t, edges, 2)
+	assert.Equal(t, aID, edges[0].Target)
+	assert.Equal(t, ref, edges[0].Ref)
+	assert.True(t, graph.DirectlyReaches(modID, codegraph.ModuleNodeID("example.com/b"), codegraph.EdgeKindDependsOn))
+}
+
+func TestBuild_DependsOnEdges_RequireModuleRoot(t *testing.T) {
+	graph := codegraph.Build(codegraph.Input{
+		Requires: []codegraph.Require{{Path: "example.com/a"}},
+	})
+
+	assert.Empty(t, graph.Edges(codegraph.EdgeKindDependsOn))
+	assert.Empty(t, graph.Nodes())
 }
 
 func TestBuild_InPackageSubgraph(t *testing.T) {

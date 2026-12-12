@@ -28,6 +28,15 @@ type Input struct {
 	// packages are attributed to the longest matching module path; packages that
 	// match none fall back to a heuristic, see ExternalModuleOf.
 	Modules []string
+	// Requires lists the modules the workspace module directly requires. Each
+	// becomes a depends_on edge from the ModuleRoot node.
+	Requires []Require
+}
+
+// Require is a module requirement declared in go.mod.
+type Require struct {
+	Path string
+	Ref  common.Ref // Location of the require line in go.mod
 }
 
 // Build constructs a fully-indexed CodeGraph from the provided collections.
@@ -53,7 +62,7 @@ func Build(in Input) *Graph {
 		})
 	}
 
-	// 1. Module node
+	// 1. Module node and the modules it requires
 	var modID string
 	if in.ModuleRoot != "" {
 		modID = ModuleNodeID(in.ModuleRoot)
@@ -63,6 +72,14 @@ func Build(in Input) *Graph {
 			Name:            in.ModuleRoot,
 			WithinWorkspace: true,
 		})
+
+		for _, req := range in.Requires {
+			reqID := ModuleNodeID(req.Path)
+			if !g.HasNode(reqID) {
+				g.addNode(Node{ID: reqID, Kind: NodeKindModule, Name: req.Path})
+			}
+			addEdge(modID, reqID, EdgeKindDependsOn, req.Ref)
+		}
 	}
 
 	// 2. Packages

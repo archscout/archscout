@@ -715,6 +715,8 @@ jsonBytes, _ := graph.ToJSON()
 | `Cycles(kinds...)`                                   | Detects directed cycles across designated edge kinds                                  |
 | `ToMermaid(opts...)` / `ToDOT(opts...)` / `ToJSON()` | Exports the graph to Mermaid markdown, Graphviz DOT, or JSON                          |
 
+`CodeEdgeKindDependsOn` edges link the workspace module to each module it directly requires in `go.mod` (`// indirect` requirements are skipped); the edge's `Ref` points at the `require` line.
+
 ### 12. Export to SQLite & Vector DB for AI Coding Agents
 
 AI coding agents (e.g. Claude Code, Cursor, Windsurf, Devin) consume codebases best when they can run indexed full-text searches and structural graph queries without blowing through context windows. ArchScout can serialize its entire codebase graph into a portable, single-file SQLite database with FTS5 search, vector embeddings, and recursive CTE graph traversal:
