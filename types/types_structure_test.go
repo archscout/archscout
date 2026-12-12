@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/saintedlama/archscout"
+	"github.com/saintedlama/archscout/common"
 	"github.com/saintedlama/archscout/internaltest"
 	"github.com/saintedlama/archscout/types"
 	"github.com/stretchr/testify/assert"
@@ -129,5 +130,73 @@ func TestTypeStructure_WithoutTypeInfoLeavesQNamesEmpty(t *testing.T) {
 	for _, m := range svc.Methods {
 		assert.Empty(t, m.QName,
 			"interface method QName is composed from package ID even without type info")
+	}
+}
+
+func TestTypeFields_RefTypeQNames(t *testing.T) {
+	ws := internaltest.LoadFixtureWorkspace(t, "reftypefixture", archscout.WithTypeInfo())
+	svc := findType(t, ws, "OrderService")
+
+	const (
+		order   = "example.com/reftypefixture/domain.Order"
+		orderID = "example.com/reftypefixture/domain.OrderID"
+		store   = "example.com/reftypefixture/domain.OrderStore"
+		box     = "example.com/reftypefixture/domain.Box"
+	)
+
+	byName := make(map[string]types.FieldInfo, len(svc.Fields))
+	for _, f := range svc.Fields {
+		byName[f.Name] = f
+	}
+
+	tests := []struct {
+		field     string
+		typeQName string
+		refs      []string
+	}{
+		{"", box, []string{box, orderID}},
+		{"Store", store, []string{store}},
+		{"Ptr", order, []string{order}},
+		{"ByID", "", []string{orderID, order}},
+		{"Events", "", []string{order}},
+		{"List", "", []string{order}},
+		{"Fixed", "", []string{order}},
+		{"Callback", "", []string{orderID, order}},
+		{"Alias", order, []string{order}},
+		{"Boxed", box, []string{box, order}},
+		{"Anon", "", []string{store}},
+		{"Iface", "", []string{orderID}},
+		{"Timeout", "time.Duration", []string{"time.Duration"}},
+		{"Name", "", nil},
+		{"Later", "example.com/reftypefixture.Later", []string{"example.com/reftypefixture.Later"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.field, func(t *testing.T) {
+			f, ok := byName[tt.field]
+			require.True(t, ok)
+			assert.Equal(t, tt.typeQName, f.TypeQName)
+			assert.Equal(t, tt.refs, f.RefTypeQNames)
+		})
+	}
+
+	storeRef := byName["Store"].Ref
+	assert.Equal(t, common.RefKindField, storeRef.Kind)
+	assert.Equal(t, 12, storeRef.Line)
+	assert.Equal(t, 2, storeRef.Column)
+	assert.Equal(t, "field Store domain.OrderStore", storeRef.Match)
+
+	embedded := byName[""].Ref
+	assert.Equal(t, 10, embedded.Line)
+	assert.Equal(t, "field *domain.Box[domain.OrderID]", embedded.Match)
+
+	generic := findType(t, ws, "Generic")
+	require.Len(t, generic.Fields, 1)
+	assert.Empty(t, generic.Fields[0].RefTypeQNames, "type parameters are not named types")
+}
+
+func TestTypeFields_RefTypeQNamesWithoutTypeInfo(t *testing.T) {
+	ws := internaltest.LoadFixtureWorkspace(t, "reftypefixture")
+	for _, f := range findType(t, ws, "OrderService").Fields {
+		assert.Empty(t, f.RefTypeQNames, f.Name)
 	}
 }

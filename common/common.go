@@ -13,6 +13,7 @@ const (
 	RefKindVariable     RefKind = "variable"
 	RefKindFunctionCall RefKind = "functioncall"
 	RefKindDependency   RefKind = "dependency"
+	RefKindField        RefKind = "field"
 )
 
 // Ref identifies a source location for a matched entry.

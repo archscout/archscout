@@ -37,13 +37,22 @@ type Item struct {
 	Node    *ast.TypeSpec
 }
 
-// FieldInfo describes a single struct field.
+// FieldInfo describes a single struct field. Ref points at the field's name,
+// or at its type for an embedded field.
+//
+// TypeQName is the field's named type, seen through pointers and aliases.
+// RefTypeQNames lists every named type the field type is built from, e.g.
+// both key and value of a map or the type arguments of a generic type. Both
+// are populated only when the workspace was loaded with
+// archscout.WithTypeInfo().
 type FieldInfo struct {
-	Name      string
-	TypeName  string
-	TypeQName string
-	Tag       string
-	Embedded  bool
+	Ref           common.Ref
+	Name          string
+	TypeName      string
+	TypeQName     string
+	RefTypeQNames []string
+	Tag           string
+	Embedded      bool
 }
 
 // MethodInfo describes a method declared directly on an interface. QName is

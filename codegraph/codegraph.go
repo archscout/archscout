@@ -35,7 +35,7 @@ const (
 	// Type relationships
 	EdgeKindImplements     EdgeKind = "implements"      // Concrete Type -> Interface
 	EdgeKindEmbeds         EdgeKind = "embeds"          // Struct -> Struct, Interface -> Interface
-	EdgeKindReferencesType EdgeKind = "references_type" // Struct -> Field Type, Func -> Param/Return Type
+	EdgeKindReferencesType EdgeKind = "references_type" // Struct -> each named type in its field types
 )
 
 // Node represents an entity in the codebase graph.
