@@ -154,7 +154,7 @@ func BuildCodeGraph(ws *Workspace) *CodeGraph {
 	}
 	goModPath, goMod := workspaceGoMod(ws)
 	return codegraph.Build(codegraph.Input{
-		ModuleRoot:    ws.ModuleRoot(),
+		ModuleRoot:    modulePath(ws, goMod),
 		Packages:      ws.Packages,
 		Files:         ws.Files,
 		Types:         ws.Types,
@@ -187,6 +187,14 @@ func workspaceGoMod(ws *Workspace) (string, *modfile.File) {
 			return "", nil
 		}
 	}
+}
+
+// modulePath returns the go.mod module path, falling back to ws.ModuleRoot().
+func modulePath(ws *Workspace, f *modfile.File) string {
+	if f != nil && f.Module != nil {
+		return f.Module.Mod.Path
+	}
+	return ws.ModuleRoot()
 }
 
 // knownModules returns the module path followed by every required module path.
