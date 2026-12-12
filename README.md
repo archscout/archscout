@@ -623,7 +623,9 @@ for _, t := range ws.Types.All() {
 `Age, Year int` fan out to one `FieldInfo` per name. Tags are returned
 without the surrounding backticks. With `WithTypeInfo()`, `TypeQName`
 resolves cross-package field types; without it, only the syntactic
-`TypeName` is populated.
+`TypeName` is populated. `RefTypeQNames` lists every named type the field
+type is built from, e.g. `map[domain.ID]domain.Order` yields both;
+predeclared types like `error` are skipped. `Ref` points at the field.
 
 `Methods` lists only the methods declared *directly* on an interface.
 Methods contributed by embedded interfaces are not flattened in — follow
@@ -714,6 +716,9 @@ jsonBytes, _ := graph.ToJSON()
 | `Paths(srcID, dstID, maxDepth, maxPaths, kinds...)`  | Returns simple directed paths between two nodes, up to maxPaths (default 100)         |
 | `Cycles(kinds...)`                                   | Detects directed cycles across designated edge kinds                                  |
 | `ToMermaid(opts...)` / `ToDOT(opts...)` / `ToJSON()` | Exports the graph to Mermaid markdown, Graphviz DOT, or JSON                          |
+
+`references_type` edges run from a struct to every type in its fields'
+`RefTypeQNames`.
 
 ### 12. Export to SQLite & Vector DB for AI Coding Agents
 

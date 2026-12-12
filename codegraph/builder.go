@@ -126,7 +126,9 @@ func Build(in Input) *Graph {
 		}
 	}
 
-	// 5. Types
+	// 5. Types. Every declared type is added before any type edge, so a
+	// reference to a type declared later never leaves an external placeholder
+	// in place of the workspace node.
 	for _, t := range in.Types.All() {
 		typeID := TypeNodeID(t.QName)
 		fileID := FileNodeID(t.Ref.Filename)
@@ -143,63 +145,42 @@ func Build(in Input) *Graph {
 		if fileID != "" {
 			addEdge(fileID, typeID, EdgeKindContains, t.Ref)
 		}
+	}
 
-		// Embedded types
+	addTypeEdge := func(src, qname string, kind EdgeKind, ref common.Ref) {
+		if qname == "" {
+			return
+		}
+		dst := TypeNodeID(qname)
+		g.addNode(Node{
+			ID:        dst,
+			Kind:      NodeKindType,
+			Name:      identifierName(qname),
+			QName:     qname,
+			PackageID: qualifierPackage(qname),
+		})
+		addEdge(src, dst, kind, ref)
+	}
+
+	for _, t := range in.Types.All() {
+		typeID := TypeNodeID(t.QName)
+
 		for _, embed := range t.Embeds {
-			if embed == "" {
-				continue
-			}
-			targetTypeID := TypeNodeID(embed)
-			if !g.HasNode(targetTypeID) {
-				g.addNode(Node{
-					ID:              targetTypeID,
-					Kind:            NodeKindType,
-					Name:            identifierName(embed),
-					QName:           embed,
-					PackageID:       qualifierPackage(embed),
-					WithinWorkspace: false,
-				})
-			}
-			addEdge(typeID, targetTypeID, EdgeKindEmbeds, t.Ref)
+			addTypeEdge(typeID, embed, EdgeKindEmbeds, t.Ref)
 		}
 
-		// Field type references
 		for _, f := range t.Fields {
-			if f.TypeQName == "" || f.Embedded {
-				continue
+			for _, qname := range f.RefTypeQNames {
+				if f.Embedded && qname == f.TypeQName {
+					continue // already an embeds edge
+				}
+				addTypeEdge(typeID, qname, EdgeKindReferencesType, f.Ref)
 			}
-			targetTypeID := TypeNodeID(f.TypeQName)
-			if !g.HasNode(targetTypeID) {
-				g.addNode(Node{
-					ID:              targetTypeID,
-					Kind:            NodeKindType,
-					Name:            identifierName(f.TypeQName),
-					QName:           f.TypeQName,
-					PackageID:       qualifierPackage(f.TypeQName),
-					WithinWorkspace: false,
-				})
-			}
-			addEdge(typeID, targetTypeID, EdgeKindReferencesType, t.Ref)
 		}
 
-		// Interface satisfaction
 		if in.Implements != nil {
-			for _, ifaceQName := range in.Implements.Interfaces(t.QName) {
-				if ifaceQName == "" {
-					continue
-				}
-				ifaceID := TypeNodeID(ifaceQName)
-				if !g.HasNode(ifaceID) {
-					g.addNode(Node{
-						ID:              ifaceID,
-						Kind:            NodeKindType,
-						Name:            identifierName(ifaceQName),
-						QName:           ifaceQName,
-						PackageID:       qualifierPackage(ifaceQName),
-						WithinWorkspace: false,
-					})
-				}
-				addEdge(typeID, ifaceID, EdgeKindImplements, t.Ref)
+			for _, iface := range in.Implements.Interfaces(t.QName) {
+				addTypeEdge(typeID, iface, EdgeKindImplements, t.Ref)
 			}
 		}
 	}

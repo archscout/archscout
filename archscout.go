@@ -75,6 +75,7 @@ const (
 	RefKindVariable     = common.RefKindVariable
 	RefKindFunctionCall = common.RefKindFunctionCall
 	RefKindDependency   = common.RefKindDependency
+	RefKindField        = common.RefKindField
 )
 
 type Package = packages.Item
@@ -675,7 +676,7 @@ func (v *entryVisitor) Visit(n ast.Node) ast.Visitor {
 
 	switch node := n.(type) {
 	case *ast.TypeSpec:
-		fields, fieldEmbeds := extractStructFields(v.pkg.FileSet, node, v.typesInfo)
+		fields, fieldEmbeds := extractStructFields(v.pkg, v.filename, node, v.typesInfo)
 		methods, ifaceEmbeds := extractInterfaceMethods(v.pkg.ID, node, v.typesInfo)
 		embeds := fieldEmbeds
 		if len(ifaceEmbeds) > 0 {
@@ -950,6 +951,13 @@ func functionMatchText(name, receiver string) string {
 	return "func " + name
 }
 
+func fieldMatchText(name, typeName string) string {
+	if name == "" {
+		return "field " + typeName
+	}
+	return "field " + name + " " + typeName
+}
+
 func variableMatchText(name, kind string) string {
 	if kind == "" {
 		kind = "var"
@@ -1074,7 +1082,7 @@ func enclosingGenDecl(file *ast.File, target *ast.ValueSpec) (*ast.GenDecl, bool
 // Returns nil slices for non-struct types. Field type names are rendered via
 // go/printer so composite types (maps, slices, function types, etc.) appear
 // in full source-equivalent form rather than being dropped.
-func extractStructFields(fset *token.FileSet, node *ast.TypeSpec, typesInfo *gotypes.Info) ([]types.FieldInfo, []string) {
+func extractStructFields(pkg packages.Item, filename string, node *ast.TypeSpec, typesInfo *gotypes.Info) ([]types.FieldInfo, []string) {
 	st, ok := node.Type.(*ast.StructType)
 	if !ok || st.Fields == nil {
 		return nil, nil
@@ -1083,17 +1091,20 @@ func extractStructFields(fset *token.FileSet, node *ast.TypeSpec, typesInfo *got
 	var fields []types.FieldInfo
 	var embeds []string
 	for _, f := range st.Fields.List {
-		typeName := typeText(fset, f.Type)
+		typeName := typeText(pkg.FileSet, f.Type)
 		typeQName := resolveTypeQName(typesInfo, f.Type)
+		refTypeQNames := resolveRefTypeQNames(typesInfo, f.Type)
 		tag := unquoteTag(f.Tag)
 
 		if len(f.Names) == 0 {
 			// Embedded field — the type itself is the field name.
 			fields = append(fields, types.FieldInfo{
-				TypeName:  typeName,
-				TypeQName: typeQName,
-				Tag:       tag,
-				Embedded:  true,
+				Ref:           newRef(pkg, filename, f.Type, common.RefKindField, fieldMatchText("", typeName)),
+				TypeName:      typeName,
+				TypeQName:     typeQName,
+				RefTypeQNames: refTypeQNames,
+				Tag:           tag,
+				Embedded:      true,
 			})
 			if name := embedIdentifier(typeQName, typeName); name != "" {
 				embeds = append(embeds, name)
@@ -1102,11 +1113,13 @@ func extractStructFields(fset *token.FileSet, node *ast.TypeSpec, typesInfo *got
 		}
 		for _, ident := range f.Names {
 			fields = append(fields, types.FieldInfo{
-				Name:      ident.Name,
-				TypeName:  typeName,
-				TypeQName: typeQName,
-				Tag:       tag,
-				Embedded:  false,
+				Ref:           newRef(pkg, filename, ident, common.RefKindField, fieldMatchText(ident.Name, typeName)),
+				Name:          ident.Name,
+				TypeName:      typeName,
+				TypeQName:     typeQName,
+				RefTypeQNames: refTypeQNames,
+				Tag:           tag,
+				Embedded:      false,
 			})
 		}
 	}
@@ -1150,9 +1163,9 @@ func extractInterfaceMethods(pkgID string, node *ast.TypeSpec, typesInfo *gotype
 }
 
 // resolveTypeQName looks up the resolved fully-qualified name of an
-// expression's type. Returns an empty string when type info is unavailable
-// or when the expression's type is not a named type (e.g. a literal map,
-// channel, or function type).
+// expression's type, seeing through pointers and aliases. Returns an empty
+// string when type info is unavailable or when the expression's type is not
+// a named type (e.g. a literal map, channel, or function type).
 func resolveTypeQName(typesInfo *gotypes.Info, expr ast.Expr) string {
 	if typesInfo == nil {
 		return ""
@@ -1165,17 +1178,89 @@ func resolveTypeQName(typesInfo *gotypes.Info, expr ast.Expr) string {
 }
 
 func namedTypeQName(t gotypes.Type) string {
-	switch v := t.(type) {
+	switch v := gotypes.Unalias(t).(type) {
 	case *gotypes.Named:
-		obj := v.Obj()
-		if obj.Pkg() == nil {
-			return obj.Name()
-		}
-		return obj.Pkg().Path() + "." + obj.Name()
+		return objectQName(v.Obj())
 	case *gotypes.Pointer:
 		return namedTypeQName(v.Elem())
 	}
 	return ""
+}
+
+func objectQName(obj *gotypes.TypeName) string {
+	if obj.Pkg() == nil {
+		return obj.Name()
+	}
+	return obj.Pkg().Path() + "." + obj.Name()
+}
+
+// resolveRefTypeQNames returns every named type reachable from an
+// expression's type, in first-seen order without duplicates. Predeclared
+// types such as error are skipped.
+func resolveRefTypeQNames(typesInfo *gotypes.Info, expr ast.Expr) []string {
+	if typesInfo == nil {
+		return nil
+	}
+	t := typesInfo.TypeOf(expr)
+	if t == nil {
+		return nil
+	}
+	var qnames []string
+	seen := make(map[string]struct{})
+	collectNamedTypes(t, func(qname string) {
+		if _, ok := seen[qname]; !ok {
+			seen[qname] = struct{}{}
+			qnames = append(qnames, qname)
+		}
+	})
+	return qnames
+}
+
+// collectNamedTypes walks composite types down to the named types they are
+// built from. It never descends into a named type's underlying type, which
+// keeps the walk finite for recursive types.
+func collectNamedTypes(t gotypes.Type, add func(string)) {
+	switch v := gotypes.Unalias(t).(type) {
+	case *gotypes.Named:
+		if v.Obj().Pkg() != nil {
+			add(objectQName(v.Obj()))
+		}
+		args := v.TypeArgs()
+		for i := range args.Len() {
+			collectNamedTypes(args.At(i), add)
+		}
+	case *gotypes.Pointer:
+		collectNamedTypes(v.Elem(), add)
+	case *gotypes.Slice:
+		collectNamedTypes(v.Elem(), add)
+	case *gotypes.Array:
+		collectNamedTypes(v.Elem(), add)
+	case *gotypes.Map:
+		collectNamedTypes(v.Key(), add)
+		collectNamedTypes(v.Elem(), add)
+	case *gotypes.Chan:
+		collectNamedTypes(v.Elem(), add)
+	case *gotypes.Signature:
+		collectTupleTypes(v.Params(), add)
+		collectTupleTypes(v.Results(), add)
+	case *gotypes.Struct:
+		for i := range v.NumFields() {
+			collectNamedTypes(v.Field(i).Type(), add)
+		}
+	case *gotypes.Interface:
+		for i := range v.NumEmbeddeds() {
+			collectNamedTypes(v.EmbeddedType(i), add)
+		}
+		for i := range v.NumExplicitMethods() {
+			collectNamedTypes(v.ExplicitMethod(i).Type(), add)
+		}
+	}
+}
+
+func collectTupleTypes(tuple *gotypes.Tuple, add func(string)) {
+	for i := range tuple.Len() {
+		collectNamedTypes(tuple.At(i).Type(), add)
+	}
 }
 
 // embedIdentifier prefers the fully-qualified type name when available,

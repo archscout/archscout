@@ -5,6 +5,7 @@ import (
 
 	"github.com/saintedlama/archscout"
 	"github.com/saintedlama/archscout/codegraph"
+	"github.com/saintedlama/archscout/common"
 	"github.com/saintedlama/archscout/internaltest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -111,4 +112,60 @@ func TestBuild_InPackageSubgraph(t *testing.T) {
 	for _, node := range sub.Nodes() {
 		assert.Contains(t, node.PackageID, "example.com/fixturemod/domain")
 	}
+}
+
+func TestBuild_ReferencesTypeEdges(t *testing.T) {
+	graph := buildGraphForFixture(t, "reftypefixture", archscout.WithTypeInfo())
+
+	svc := codegraph.TypeNodeID("example.com/reftypefixture.OrderService")
+	var targets []string
+	for _, e := range graph.OutEdges(svc, codegraph.EdgeKindReferencesType) {
+		targets = append(targets, e.Target)
+	}
+
+	assert.ElementsMatch(t, []string{
+		codegraph.TypeNodeID("example.com/reftypefixture/domain.Order"),
+		codegraph.TypeNodeID("example.com/reftypefixture/domain.OrderID"),
+		codegraph.TypeNodeID("example.com/reftypefixture/domain.OrderStore"),
+		codegraph.TypeNodeID("example.com/reftypefixture/domain.Box"),
+		codegraph.TypeNodeID("example.com/reftypefixture.Later"),
+		codegraph.TypeNodeID("time.Duration"),
+	}, targets)
+
+	_, hasError := graph.Node(codegraph.TypeNodeID("error"))
+	assert.False(t, hasError, "predeclared types get no node")
+
+	assert.False(t, graph.DirectlyReaches(svc,
+		codegraph.TypeNodeID("example.com/reftypefixture/domain.OrderAlias"),
+		codegraph.EdgeKindReferencesType), "aliases resolve to their target")
+
+	assert.True(t, graph.DirectlyReaches(svc,
+		codegraph.TypeNodeID("example.com/reftypefixture/domain.Box"),
+		codegraph.EdgeKindEmbeds))
+}
+
+func TestBuild_ReferencesTypeEdgePointsAtField(t *testing.T) {
+	graph := buildGraphForFixture(t, "reftypefixture", archscout.WithTypeInfo())
+
+	svc := codegraph.TypeNodeID("example.com/reftypefixture.OrderService")
+	lines := make(map[string]int)
+	for _, e := range graph.OutEdges(svc, codegraph.EdgeKindReferencesType) {
+		assert.Equal(t, common.RefKindField, e.Ref.Kind, e.Target)
+		lines[e.Target] = e.Ref.Line
+	}
+
+	// The first field that references a type owns the edge.
+	assert.Equal(t, 10, lines[codegraph.TypeNodeID("example.com/reftypefixture/domain.OrderID")])
+	assert.Equal(t, 12, lines[codegraph.TypeNodeID("example.com/reftypefixture/domain.OrderStore")])
+	assert.Equal(t, 13, lines[codegraph.TypeNodeID("example.com/reftypefixture/domain.Order")])
+}
+
+func TestBuild_ForwardReferenceKeepsWorkspaceNode(t *testing.T) {
+	graph := buildGraphForFixture(t, "reftypefixture", archscout.WithTypeInfo())
+
+	later, ok := graph.Node(codegraph.TypeNodeID("example.com/reftypefixture.Later"))
+	require.True(t, ok)
+	assert.True(t, later.WithinWorkspace)
+	assert.NotEmpty(t, later.Ref.Filename)
+	assert.NotEmpty(t, later.ParentID)
 }
